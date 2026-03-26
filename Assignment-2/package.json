@@ -1,0 +1,12 @@
+{
+  "name": "weather-delivery-checker",
+  "version": "1.0.0",
+  "description": "Script that processes order data and checks for weather-based delivery delays",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5"
+  }
+}

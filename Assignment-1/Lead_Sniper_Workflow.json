@@ -1,0 +1,260 @@
+{
+  "name": "Lead Sniper",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "1",
+      "name": "Trigger (Every 5 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://api.github.com/repos/n8n-io/n8n/stargazers",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.v3+json"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GITHUB_TOKEN"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2",
+      "name": "Fetch Stargazers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nif (!staticData.processedUsernames) {\n  staticData.processedUsernames = [];\n}\n\nconst newItems = [];\n\nfor (const item of $input.all()) {\n  const stargazers = Array.isArray(item.json) ? item.json : (item.json.stargazers ? item.json.stargazers : [item.json]);\n  \n  for (const stargazer of stargazers) {\n    const username = stargazer.login;\n    if (username && !staticData.processedUsernames.includes(username)) {\n      staticData.processedUsernames.push(username);\n      newItems.push({ json: { login: username } });\n    }\n  }\n}\n\n// Keep state array size reasonable\nif (staticData.processedUsernames.length > 5000) {\n  staticData.processedUsernames = staticData.processedUsernames.slice(-5000);\n}\n\nreturn newItems;"
+      },
+      "id": "3",
+      "name": "Filter New Stargazers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.github.com/users/' + $json.login }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.v3+json"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GITHUB_TOKEN"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "4",
+      "name": "Enrich Profile (Rate Limited)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst out = [];\n\nfor (const item of items) {\n  const headers = item.json.headers || {};\n  const body = item.json.body || {};\n  \n  // Access GitHub Rate Limit Headers\n  if (headers['x-ratelimit-remaining']) {\n    const remaining = parseInt(headers['x-ratelimit-remaining']);\n    if (remaining < 10) {\n      console.warn('GitHub API Rate Limit is running very low: ' + remaining);\n    }\n  }\n  \n  out.push({ json: body });\n}\nreturn out;"
+      },
+      "id": "5",
+      "name": "Parse & Check Rate Limit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "a1",
+              "leftValue": "={{ $json.followers }}",
+              "rightValue": 100,
+              "operator": {
+                "type": "number",
+                "operation": "larger"
+              }
+            },
+            {
+              "id": "a2",
+              "leftValue": "={{ $json.public_repos }}",
+              "rightValue": 50,
+              "operator": {
+                "type": "number",
+                "operation": "larger"
+              }
+            }
+          ],
+          "combinator": "or"
+        }
+      },
+      "id": "6",
+      "name": "Filter High-Value Leads",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [1100, 0]
+    },
+    {
+      "parameters": {
+        "model": "gpt-3.5-turbo",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "={{ 'Generate a short, 1-line personalized sales pitch explaining why we should reach out to this GitHub user based on their bio and company.\\n\\nBio: ' + ($json.bio || 'none') + '\\nCompany: ' + ($json.company || 'none') }}"
+            }
+          ]
+        }
+      },
+      "id": "7",
+      "name": "AI Pitch Generator",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [1320, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "YOUR_DISCORD_OR_SLACK_WEBHOOK_URL",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "content",
+              "value": "={{ '🚀 *High-Value Lead Detected!*\\n\\n👤 *Name:* ' + ($('Filter High-Value Leads').item.json.name || 'N/A') + '\\n💻 *Username:* ' + $('Filter High-Value Leads').item.json.login + '\\n🏢 *Company:* ' + ($('Filter High-Value Leads').item.json.company || 'N/A') + '\\n🧠 *Bio:* ' + ($('Filter High-Value Leads').item.json.bio || 'N/A') + '\\n📊 *Followers:* ' + $('Filter High-Value Leads').item.json.followers + '\\n📦 *Public Repos:* ' + $('Filter High-Value Leads').item.json.public_repos + '\\n\\n🎯 *AI Pitch:*\\n' + ($json.message ? $json.message.content : $json.text) }}"
+            },
+            {
+              "name": "text",
+              "value": "={{ '🚀 *High-Value Lead Detected!*\\n\\n👤 *Name:* ' + ($('Filter High-Value Leads').item.json.name || 'N/A') + '\\n💻 *Username:* ' + $('Filter High-Value Leads').item.json.login + '\\n🏢 *Company:* ' + ($('Filter High-Value Leads').item.json.company || 'N/A') + '\\n🧠 *Bio:* ' + ($('Filter High-Value Leads').item.json.bio || 'N/A') + '\\n📊 *Followers:* ' + $('Filter High-Value Leads').item.json.followers + '\\n📦 *Public Repos:* ' + $('Filter High-Value Leads').item.json.public_repos + '\\n\\n🎯 *AI Pitch:*\\n' + ($json.message ? $json.message.content : $json.text) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8",
+      "name": "Notify Discord / Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1540, 0]
+    }
+  ],
+  "connections": {
+    "Trigger (Every 5 min)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Stargazers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Stargazers": {
+      "main": [
+        [
+          {
+            "node": "Filter New Stargazers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter New Stargazers": {
+      "main": [
+        [
+          {
+            "node": "Enrich Profile (Rate Limited)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Profile (Rate Limited)": {
+      "main": [
+        [
+          {
+            "node": "Parse & Check Rate Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Check Rate Limit": {
+      "main": [
+        [
+          {
+            "node": "Filter High-Value Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter High-Value Leads": {
+      "main": [
+        [
+          {
+            "node": "AI Pitch Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Pitch Generator": {
+      "main": [
+        [
+          {
+            "node": "Notify Discord / Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
